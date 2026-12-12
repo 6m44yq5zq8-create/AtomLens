@@ -1,0 +1,260 @@
+.module-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  gap: 12px;
+}
+
+.stage-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.stage-overlay-tl {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 320px;
+}
+
+.stage-overlay-tr {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 280px;
+}
+
+.stage-overlay-bl {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 10;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.stage-overlay-bl > * {
+  pointer-events: auto;
+}
+
+.left-drawer {
+  width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.left-drawer__list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.catalog-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 0.5px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: all 120ms ease;
+}
+
+.catalog-item:hover {
+  background: var(--glass-bg-subtle);
+  color: var(--ink-primary);
+}
+
+.catalog-item--active {
+  background: var(--accent-tint);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Reaction Deduction View */
+.deduction-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 12px;
+}
+
+.deduction-grid {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 12px;
+}
+
+.equation-banner {
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-subtle);
+  border: 0.5px solid var(--hairline);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.matrix-table th,
+.matrix-table td {
+  padding: 4px 7px;
+  text-align: center;
+  border: 0.5px solid var(--hairline);
+}
+
+.matrix-table th {
+  background: var(--glass-bg-subtle);
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+/* Lab View */
+.lab-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 12px;
+}
+
+.lab-bench {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.lab-telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.telemetry-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-bg-subtle);
+  border: 0.5px solid var(--hairline);
+}
+
+.telemetry-label {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.telemetry-value {
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.lab-stage-row {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 290px;
+  gap: 12px;
+}
+
+.reagent-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.reagent-btn {
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 0.5px solid var(--hairline);
+  background: var(--glass-bg-subtle);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: all 120ms ease;
+}
+
+.reagent-btn:hover {
+  border-color: var(--accent-border);
+  background: var(--glass-bg-elevated);
+}
+
+.reagent-btn__formula {
+  font-family: var(--font-mono);
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.reagent-btn__name {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+@keyframes bubbleRise {
+  0% {
+    transform: translateY(0);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(-95px);
+    opacity: 0;
+  }
+}
+
+.lab-bubble {
+  animation: bubbleRise 1.6s infinite ease-in;
+}
