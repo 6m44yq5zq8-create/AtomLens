@@ -64,4 +64,31 @@ describe('Molecular Graph & Electronic Structure Engine', () => {
     const profile = generateSubstanceProfile(parseSubstance('SO3'));
     expect(profile.examTipsZh.some((t) => t.includes('22.4'))).toBe(true);
   });
+
+  it('correctly parses inorganic chlorine species and avoids sp2 over-conjugation or metal lone-pair errors', () => {
+    const hclo = parseSubstance('HClO');
+    expect(hclo.atoms.length).toBe(3);
+    expect(hclo.vseprNotation).toBe('AX2E2');
+
+    const clo4 = parseSubstance('ClO4-');
+    expect(clo4.atoms.length).toBe(5);
+    expect(clo4.vseprNotation).toBe('AX4');
+    expect(clo4.atoms.find((a) => a.element === 'Cl')!.oxidationState).toBe(7);
+
+    const clo3 = parseSubstance('ClO3-');
+    expect(clo3.atoms.length).toBe(4);
+    expect(clo3.vseprNotation).toBe('AX3E1');
+
+    const so3 = parseSubstance('SO3^2-');
+    expect(so3.vseprNotation).toBe('AX3E1');
+    expect(so3.atoms.find((a) => a.element === 'S')!.hybridization).toBe('sp3');
+    expect(so3.bondAngles[0].angleDeg).toBeLessThan(112);
+
+    const fecl3 = parseSubstance('FeCl3');
+    expect(fecl3.vseprNotation).toBe('AX3');
+    expect(fecl3.atoms.find((a) => a.element === 'Fe')!.lonePairs).toBe(0);
+
+    const cuoh2 = parseSubstance('Cu(OH)2');
+    expect(cuoh2.vseprNotation).toBe('AX2');
+  });
 });

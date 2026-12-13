@@ -132,12 +132,37 @@ export function solveMolecular3DGeometry(graph: MolecularGraph): MolecularGraph 
       kind: 'bond',
       order: n.bond.order,
     }));
-    // For aromatic / conjugated sp2 O/N with 1 LP in p orbital, keep planar 3-domain VSEPR
-    const effectiveLP = atom.hybridization === 'sp2' && atom.stericNumber === 4 ? Math.max(0, atom.lonePairs - 1) : atom.lonePairs;
-    for (let i = 0; i < effectiveLP; i++) {
-      domains.push({ id: `lp_${i}`, kind: 'lone_pair', order: 1 });
+
+    const useDsp2SquarePlanar = atom.hybridization === 'dsp2' && neighbors.length === 4 && atom.lonePairs === 0;
+    let sol: ReturnType<typeof solveVseprDirections>;
+    if (useDsp2SquarePlanar) {
+      // Minimize pairwise repulsion on unit circle in XY plane -> exact square planar (90° adjacent, 180° opposite)
+      const angles = [0.2, 1.4, 3.1, 4.9];
+      for (let it = 0; it < 200; it++) {
+        for (let i = 0; i < 4; i++) {
+          let f = 0;
+          for (let j = 0; j < 4; j++) {
+            if (i === j) continue;
+            const d = angles[i] - angles[j];
+            const distSq = Math.max(1e-4, 2 - 2 * Math.cos(d));
+            f += Math.sin(d) / (distSq * distSq);
+          }
+          angles[i] += 0.04 * f;
+        }
+      }
+      const bondDirections = new Map<string, Vec3>();
+      neighbors.forEach((n, idx) => {
+        bondDirections.set(n.neighborId, { x: Math.cos(angles[idx]), y: Math.sin(angles[idx]), z: 0 });
+      });
+      sol = { bondDirections, lonePairDirections: [] };
+    } else {
+      // For aromatic / conjugated sp2 O/N with 1 LP in p orbital, keep planar 3-domain VSEPR
+      const effectiveLP = atom.hybridization === 'sp2' && atom.stericNumber === 4 ? Math.max(0, atom.lonePairs - 1) : atom.lonePairs;
+      for (let i = 0; i < effectiveLP; i++) {
+        domains.push({ id: `lp_${i}`, kind: 'lone_pair', order: 1 });
+      }
+      sol = solveVseprDirections(domains);
     }
-    const sol = solveVseprDirections(domains);
     localVseprMap.set(atom.id, sol);
 
     for (let i = 0; i < neighbors.length; i++) {
@@ -160,139 +185,271 @@ export function solveMolecular3DGeometry(graph: MolecularGraph): MolecularGraph 
     }
   }
 
-  // 2. Initial 3D Placement (rings first, then BFS VSEPR tree)
+  // 2. Initial 3D Placement (per connected component: rings first, then rigid-frame BFS VSEPR tree)
   const placed = new Set<string>();
   const rings = findSmallRings(graph, adj);
-
-  // Special case: P4 tetrahedron
-  if (graph.atoms.length === 4 && rings.length >= 3 && graph.atoms.every((a) => a.element === 'P')) {
-    const r = (graph.bonds[0]?.lengthPm ?? 220) / 100 / Math.sqrt(8 / 3);
-    const dirs = solveVseprDirections([
-      { id: '0', kind: 'bond', order: 1 },
-      { id: '1', kind: 'bond', order: 1 },
-      { id: '2', kind: 'bond', order: 1 },
-      { id: '3', kind: 'bond', order: 1 },
-    ]);
-    graph.atoms.forEach((a, idx) => {
-      const d = dirs.bondDirections.get(String(idx)) ?? { x: 1, y: 0, z: 0 };
-      a.position = scale(d, r * 1.633);
-      placed.add(a.id);
-    });
-  } else if (rings.length > 0) {
-    // Place largest ring (typically 6-membered benzene ring) as regular polygon in XY plane
-    const mainRing = [...rings].sort((a, b) => b.length - a.length)[0];
-    const k = mainRing.length;
-    const avgLen = (graph.bonds.find((b) => mainRing.includes(b.from) && mainRing.includes(b.to))?.lengthPm ?? 140) / 100;
-    const radius = avgLen / (2 * Math.sin(Math.PI / k));
-    for (let i = 0; i < k; i++) {
-      const angle = (2 * Math.PI * i) / k;
-      const a = atomMap.get(mainRing[i])!;
-      a.position = { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: 0 };
-      placed.add(a.id);
-    }
-  }
-
-  // BFS placement for remaining atoms
-  const rootId =
-    placed.size > 0
-      ? Array.from(placed)[0]
-      : graph.centralAtomId ?? graph.atoms[0].id;
-
-  if (!placed.has(rootId)) {
-    atomMap.get(rootId)!.position = { x: 0, y: 0, z: 0 };
-    placed.add(rootId);
-  }
-
-  const queue: Array<{ id: string; parentId?: string }> = [];
-  if (placed.size === 1) {
-    queue.push({ id: rootId });
-  } else {
-    for (const pid of placed) queue.push({ id: pid });
-  }
-
-  while (queue.length > 0) {
-    const { id: currId, parentId } = queue.shift()!;
-    const currAtom = atomMap.get(currId)!;
-    const neighbors = adj.get(currId) ?? [];
-    const sol = localVseprMap.get(currId);
-    if (!sol) continue;
-
-    // Collect already placed neighbor directions to align local VSEPR frame
-    const placedNbrs = neighbors.filter((n) => placed.has(n.neighborId));
-    const unplacedNbrs = neighbors.filter((n) => !placed.has(n.neighborId));
-    if (unplacedNbrs.length === 0) continue;
-
-    // Helper to transform local direction into global space aligned with placed neighbors
-    const transformLocalDir = (localDir: Vec3): Vec3 => {
-      if (placedNbrs.length === 0) return localDir;
-      const refNbr = parentId && placed.has(parentId)
-        ? placedNbrs.find((n) => n.neighborId === parentId) ?? placedNbrs[0]
-        : placedNbrs[0];
-      const localRef = sol.bondDirections.get(refNbr.neighborId)!;
-      const globalRef = norm(sub(atomMap.get(refNbr.neighborId)!.position, currAtom.position));
-      let rotated = rotateVecToAlign(localDir, localRef, globalRef);
-
-      // If 2 placed neighbors (e.g., ring atom with exocyclic substituent), align second neighbor plane too
-      if (placedNbrs.length >= 2) {
-        const ref2 = placedNbrs.find((n) => n.neighborId !== refNbr.neighborId)!;
-        const localRef2 = sol.bondDirections.get(ref2.neighborId)!;
-        const globalRef2 = norm(sub(atomMap.get(ref2.neighborId)!.position, currAtom.position));
-        const rot2 = rotateVecToAlign(localRef2, localRef, globalRef);
-        // Project both onto plane perpendicular to globalRef to compute dihedral twist
-        const pLocal = norm(sub(rot2, scale(globalRef, dot(rot2, globalRef))));
-        const pGlobal = norm(sub(globalRef2, scale(globalRef, dot(globalRef2, globalRef))));
-        if (Math.hypot(pLocal.x, pLocal.y, pLocal.z) > 0.1 && Math.hypot(pGlobal.x, pGlobal.y, pGlobal.z) > 0.1) {
-          const sinTwist = dot(cross(pLocal, pGlobal), globalRef);
-          const cosTwist = dot(pLocal, pGlobal);
-          const twistAngle = Math.atan2(sinTwist, cosTwist);
-          rotated = rotateAroundAxis(rotated, globalRef, twistAngle);
+  const visitedComp = new Set<string>();
+  const components: string[][] = [];
+  for (const a of graph.atoms) {
+    if (visitedComp.has(a.id)) continue;
+    const comp: string[] = [];
+    const q = [a.id];
+    visitedComp.add(a.id);
+    while (q.length > 0) {
+      const cur = q.shift()!;
+      comp.push(cur);
+      for (const n of adj.get(cur) ?? []) {
+        if (!visitedComp.has(n.neighborId)) {
+          visitedComp.add(n.neighborId);
+          q.push(n.neighborId);
         }
+      }
+    }
+    components.push(comp);
+  }
+
+  for (const comp of components) {
+    const compSet = new Set(comp);
+    const compRings = rings.filter((r) => r.every((id) => compSet.has(id)));
+
+    // Special case: P4 tetrahedron
+    if (comp.length === 4 && compRings.length >= 3 && comp.every((id) => atomMap.get(id)?.element === 'P')) {
+      const r = (graph.bonds[0]?.lengthPm ?? 220) / 100 / Math.sqrt(8 / 3);
+      const dirs = solveVseprDirections([
+        { id: '0', kind: 'bond', order: 1 },
+        { id: '1', kind: 'bond', order: 1 },
+        { id: '2', kind: 'bond', order: 1 },
+        { id: '3', kind: 'bond', order: 1 },
+      ]);
+      comp.forEach((id, idx) => {
+        const d = dirs.bondDirections.get(String(idx)) ?? { x: 1, y: 0, z: 0 };
+        atomMap.get(id)!.position = scale(d, r * 1.633);
+        placed.add(id);
+      });
+      continue;
+    }
+
+    const queue: Array<{ id: string; parentId?: string }> = [];
+    if (compRings.length > 0) {
+      // Place largest ring in this component as regular polygon in XY plane
+      const mainRing = [...compRings].sort((a, b) => b.length - a.length)[0];
+      const k = mainRing.length;
+      const avgLen = (graph.bonds.find((b) => mainRing.includes(b.from) && mainRing.includes(b.to))?.lengthPm ?? 140) / 100;
+      const radius = avgLen / (2 * Math.sin(Math.PI / k));
+      for (let i = 0; i < k; i++) {
+        const angle = (2 * Math.PI * i) / k;
+        const a = atomMap.get(mainRing[i])!;
+        a.position = { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: 0 };
+        placed.add(a.id);
+        queue.push({ id: a.id });
+      }
+    } else {
+      let rootId = comp[0];
+      if (graph.centralAtomId && compSet.has(graph.centralAtomId)) {
+        rootId = graph.centralAtomId;
       } else {
-        // Staggered/planar torsion for single parent bond
-        const parentNbrs = adj.get(refNbr.neighborId) ?? [];
-        const grandParent = parentNbrs.find((n) => n.neighborId !== currId && placed.has(n.neighborId));
-        if (grandParent) {
-          const gpDir = norm(sub(atomMap.get(grandParent.neighborId)!.position, atomMap.get(refNbr.neighborId)!.position));
-          const bondAxis = norm(sub(currAtom.position, atomMap.get(refNbr.neighborId)!.position));
-          const targetInPlane = norm(sub(gpDir, scale(bondAxis, dot(gpDir, bondAxis))));
-          const currProj = norm(sub(rotated, scale(bondAxis, dot(rotated, bondAxis))));
-          if (Math.hypot(targetInPlane.x, targetInPlane.y, targetInPlane.z) > 0.1 && Math.hypot(currProj.x, currProj.y, currProj.z) > 0.1) {
-            const desiredOffset = refNbr.bond.order >= 2 || currAtom.hybridization === 'sp2' ? 0 : Math.PI; // Trans staggered
-            const currentSin = dot(cross(currProj, targetInPlane), bondAxis);
-            const currentCos = dot(currProj, targetInPlane);
-            const currentDiff = Math.atan2(currentSin, currentCos);
-            rotated = rotateAroundAxis(rotated, bondAxis, currentDiff + desiredOffset);
+        let maxDeg = -1;
+        for (const id of comp) {
+          const deg = (adj.get(id)?.length ?? 0) + (atomMap.get(id)?.element === 'H' ? -100 : 0);
+          if (deg > maxDeg) {
+            maxDeg = deg;
+            rootId = id;
           }
         }
       }
-      return norm(rotated);
-    };
+      atomMap.get(rootId)!.position = { x: 0, y: 0, z: 0 };
+      placed.add(rootId);
+      queue.push({ id: rootId });
+    }
 
-    for (const nbr of unplacedNbrs) {
-      const nbrAtom = atomMap.get(nbr.neighborId)!;
-      const localDir = sol.bondDirections.get(nbr.neighborId) ?? { x: 1, y: 0, z: 0 };
-      const globalDir = transformLocalDir(localDir);
-      const bondLenA = nbr.bond.lengthPm / 100;
-      nbrAtom.position = add(currAtom.position, scale(globalDir, bondLenA));
-      placed.add(nbr.neighborId);
-      queue.push({ id: nbr.neighborId, parentId: currId });
+    while (queue.length > 0) {
+      const { id: currId, parentId } = queue.shift()!;
+      const currAtom = atomMap.get(currId)!;
+      const neighbors = adj.get(currId) ?? [];
+      const sol = localVseprMap.get(currId);
+      if (!sol) continue;
+
+      const placedNbrs = neighbors.filter((n) => placed.has(n.neighborId));
+      const unplacedNbrs = neighbors.filter((n) => !placed.has(n.neighborId));
+      if (unplacedNbrs.length === 0) continue;
+
+      // Build ONE rigid rotation transform for ALL unplaced neighbors of currAtom
+      let alignFirst: { localRef: Vec3; globalRef: Vec3 } | null = null;
+      let twistAxis: Vec3 | null = null;
+      let twistAngle = 0;
+
+      if (placedNbrs.length > 0) {
+        const refNbr =
+          parentId && placed.has(parentId)
+            ? placedNbrs.find((n) => n.neighborId === parentId) ?? placedNbrs[0]
+            : placedNbrs[0];
+        const localRef = sol.bondDirections.get(refNbr.neighborId)!;
+        const globalRef = norm(sub(atomMap.get(refNbr.neighborId)!.position, currAtom.position));
+        alignFirst = { localRef, globalRef };
+
+        if (placedNbrs.length >= 2) {
+          const ref2 = placedNbrs.find((n) => n.neighborId !== refNbr.neighborId)!;
+          const localRef2 = sol.bondDirections.get(ref2.neighborId)!;
+          const globalRef2 = norm(sub(atomMap.get(ref2.neighborId)!.position, currAtom.position));
+          const rot2 = rotateVecToAlign(localRef2, localRef, globalRef);
+          const pLocal = sub(rot2, scale(globalRef, dot(rot2, globalRef)));
+          const pGlobal = sub(globalRef2, scale(globalRef, dot(globalRef2, globalRef)));
+          const lenL = Math.hypot(pLocal.x, pLocal.y, pLocal.z);
+          const lenG = Math.hypot(pGlobal.x, pGlobal.y, pGlobal.z);
+          if (lenL > 0.08 && lenG > 0.08) {
+            const uL = scale(pLocal, 1 / lenL);
+            const uG = scale(pGlobal, 1 / lenG);
+            twistAxis = globalRef;
+            twistAngle = Math.atan2(dot(cross(uL, uG), globalRef), dot(uL, uG));
+          }
+        } else {
+          // Single parent bond: compute rigid dihedral twist ONCE using first unplaced neighbor
+          const firstUnplaced = unplacedNbrs[0];
+          const rot0 = rotateVecToAlign(
+            sol.bondDirections.get(firstUnplaced.neighborId) ?? { x: 1, y: 0, z: 0 },
+            localRef,
+            globalRef
+          );
+          const parentAtom = atomMap.get(refNbr.neighborId)!;
+          const parentNbrs = adj.get(refNbr.neighborId) ?? [];
+          const grandParent = parentNbrs.find((n) => n.neighborId !== currId && placed.has(n.neighborId));
+          if (grandParent) {
+            const gpDir = norm(sub(atomMap.get(grandParent.neighborId)!.position, parentAtom.position));
+            const bondAxis = norm(sub(currAtom.position, parentAtom.position));
+            const targetInPlaneRaw = sub(gpDir, scale(bondAxis, dot(gpDir, bondAxis)));
+            const currProjRaw = sub(rot0, scale(bondAxis, dot(rot0, bondAxis)));
+            const lenT = Math.hypot(targetInPlaneRaw.x, targetInPlaneRaw.y, targetInPlaneRaw.z);
+            const lenC = Math.hypot(currProjRaw.x, currProjRaw.y, currProjRaw.z);
+            if (lenT > 0.08 && lenC > 0.08) {
+              const targetInPlane = scale(targetInPlaneRaw, 1 / lenT);
+              const currProj = scale(currProjRaw, 1 / lenC);
+              const bothSp2 = currAtom.hybridization === 'sp2' && parentAtom.hybridization === 'sp2';
+              const desiredOffset = refNbr.bond.order >= 2 || bothSp2 ? 0 : Math.PI;
+              const currentDiff = Math.atan2(dot(cross(currProj, targetInPlane), bondAxis), dot(currProj, targetInPlane));
+              twistAxis = bondAxis;
+              twistAngle = currentDiff + desiredOffset;
+            }
+          }
+        }
+      }
+
+      for (const nbr of unplacedNbrs) {
+        const nbrAtom = atomMap.get(nbr.neighborId)!;
+        let dir = sol.bondDirections.get(nbr.neighborId) ?? { x: 1, y: 0, z: 0 };
+        if (alignFirst) {
+          dir = rotateVecToAlign(dir, alignFirst.localRef, alignFirst.globalRef);
+          if (twistAxis && Math.abs(twistAngle) > 1e-6) {
+            dir = rotateAroundAxis(dir, twistAxis, twistAngle);
+          }
+        }
+        const bondLenA = nbr.bond.lengthPm / 100;
+        nbrAtom.position = add(currAtom.position, scale(norm(dir), bondLenA));
+        placed.add(nbr.neighborId);
+        queue.push({ id: nbr.neighborId, parentId: currId });
+      }
     }
   }
 
-  // Handle any disconnected ionic fragments (e.g. cation + anion without explicit bond)
-  for (const atom of graph.atoms) {
-    if (!placed.has(atom.id)) {
-      atom.position = { x: 2.8, y: 0, z: 0 };
-      placed.add(atom.id);
+  // Separate multiple disconnected ionic/molecular components cleanly along X without overlap
+  if (components.length > 1) {
+    let cursorX = 0;
+    const compBoxes = components.map((comp) => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let cy = 0;
+      let cz = 0;
+      for (const id of comp) {
+        const p = atomMap.get(id)!.position;
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        cy += p.y;
+        cz += p.z;
+      }
+      cy /= comp.length;
+      cz /= comp.length;
+      const cx = (minX + maxX) / 2;
+      const width = Math.max(0.8, maxX - minX);
+      return { comp, cx, cy, cz, width };
+    });
+    const totalWidth =
+      compBoxes.reduce((s, b) => s + b.width, 0) + 2.4 * Math.max(0, compBoxes.length - 1);
+    cursorX = -totalWidth / 2;
+    for (const box of compBoxes) {
+      const targetCx = cursorX + box.width / 2;
+      for (const id of box.comp) {
+        const a = atomMap.get(id)!;
+        a.position = {
+          x: a.position.x - box.cx + targetCx,
+          y: a.position.y - box.cy,
+          z: a.position.z - box.cz,
+        };
+      }
+      cursorX += box.width + 2.4;
     }
   }
 
-  // 3. 3D Force-Field Relaxation (bond stretch + VSEPR target angle bend + sp2 planarity + steric non-bonded repulsion)
+  // 3. 3D Force-Field Relaxation (bond stretch + VSEPR angle bend + sp2/double-bond/aromatic planarity + 1-4+ steric)
   const nAtoms = graph.atoms.length;
   const forces: Vec3[] = Array.from({ length: nAtoms }, () => ({ x: 0, y: 0, z: 0 }));
   const idxMap = new Map<string, number>(graph.atoms.map((a, idx) => [a.id, idx]));
 
-  const relaxSteps = nAtoms <= 3 ? 60 : 180;
+  // Precompute 1-2 & 1-3 exclusion set for non-bonded steric repulsion
+  const skipStericSet = new Set<string>();
+  for (const b of graph.bonds) {
+    skipStericSet.add(`${b.from}:${b.to}`);
+    skipStericSet.add(`${b.to}:${b.from}`);
+  }
+  for (const center of graph.atoms) {
+    const nbrs = adj.get(center.id) ?? [];
+    for (let i = 0; i < nbrs.length; i++) {
+      for (let j = i + 1; j < nbrs.length; j++) {
+        const u = nbrs[i].neighborId;
+        const v = nbrs[j].neighborId;
+        skipStericSet.add(`${u}:${v}`);
+        skipStericSet.add(`${v}:${u}`);
+      }
+    }
+  }
+
+  // Precompute conjugated/double-bond coplanar groups & aromatic ring groups
+  const doubleBondPlaneGroups: Array<{ aIdx: number; cIdx: number; subIndices: number[] }> = [];
+  for (const b of graph.bonds) {
+    if (b.order !== 2) continue;
+    const a = atomMap.get(b.from)!;
+    const c = atomMap.get(b.to)!;
+    const nbrsA = (adj.get(a.id) ?? []).filter((n) => n.neighborId !== c.id);
+    const nbrsC = (adj.get(c.id) ?? []).filter((n) => n.neighborId !== a.id);
+    if (a.hybridization === 'sp2' && c.hybridization === 'sp2' && nbrsA.length >= 1 && nbrsC.length >= 1) {
+      const subIndices = [
+        idxMap.get(a.id)!,
+        idxMap.get(c.id)!,
+        ...nbrsA.map((n) => idxMap.get(n.neighborId)!),
+        ...nbrsC.map((n) => idxMap.get(n.neighborId)!),
+      ];
+      doubleBondPlaneGroups.push({
+        aIdx: idxMap.get(a.id)!,
+        cIdx: idxMap.get(c.id)!,
+        subIndices,
+      });
+    }
+  }
+
+  const aromaticRingPlaneGroups: Array<{ ringIndices: number[]; allIndices: number[] }> = [];
+  for (const ring of rings) {
+    if (ring.every((id) => atomMap.get(id)?.isAromatic)) {
+      const groupSet = new Set<number>();
+      const ringIndices = ring.map((id) => idxMap.get(id)!);
+      for (const id of ring) {
+        groupSet.add(idxMap.get(id)!);
+        for (const n of adj.get(id) ?? []) {
+          groupSet.add(idxMap.get(n.neighborId)!);
+        }
+      }
+      aromaticRingPlaneGroups.push({ ringIndices, allIndices: Array.from(groupSet) });
+    }
+  }
+
+  const relaxSteps = nAtoms <= 3 ? 80 : 260;
   for (let step = 0; step < relaxSteps; step++) {
     for (let i = 0; i < nAtoms; i++) {
       forces[i].x = 0;
@@ -309,8 +466,8 @@ export function solveMolecular3DGeometry(graph: MolecularGraph): MolecularGraph 
       const dVec = sub(pb, pa);
       const dist = Math.max(1e-4, Math.hypot(dVec.x, dVec.y, dVec.z));
       const targetLen = b.lengthPm / 100;
-      const kBond = 24.0;
-      const fMag = kBond * (dist - targetLen) / dist;
+      const kBond = 16.0;
+      const fMag = (kBond * (dist - targetLen)) / dist;
       const fx = fMag * dVec.x;
       const fy = fMag * dVec.y;
       const fz = fMag * dVec.z;
@@ -350,8 +507,7 @@ export function solveMolecular3DGeometry(graph: MolecularGraph): MolecularGraph 
           if (Math.abs(diff) < 1e-4) continue;
 
           const sinTheta = Math.max(1e-3, Math.sqrt(1 - cosTheta * cosTheta));
-          const kAngle = 10.0;
-          // Force direction perpendicular to bond in A-C-B plane
+          const kAngle = 5.5;
           const torque = -kAngle * diff;
           const dirA = scale(sub(uB, scale(uA, cosTheta)), 1 / (sinTheta * rA));
           const dirB = scale(sub(uA, scale(uB, cosTheta)), 1 / (sinTheta * rB));
@@ -370,43 +526,100 @@ export function solveMolecular3DGeometry(graph: MolecularGraph): MolecularGraph 
         }
       }
 
-      // 3c. Out-of-plane planarity restoration for sp2 centers with 3 neighbors
-      if (center.hybridization === 'sp2' && nbrs.length === 3) {
+      // 3c. Out-of-plane planarity restoration for sp2 / dsp2 centers
+      if ((center.hybridization === 'sp2' && nbrs.length === 3) || (center.hybridization === 'dsp2' && nbrs.length === 4)) {
         const i0 = idxMap.get(nbrs[0].neighborId)!;
         const i1 = idxMap.get(nbrs[1].neighborId)!;
         const i2 = idxMap.get(nbrs[2].neighborId)!;
         const v0 = sub(graph.atoms[i0].position, pc);
         const v1 = sub(graph.atoms[i1].position, pc);
         const v2 = sub(graph.atoms[i2].position, pc);
-        const planeNorm = norm(cross(sub(v1, v0), sub(v2, v0)));
-        const avgProj = (dot(v0, planeNorm) + dot(v1, planeNorm) + dot(v2, planeNorm)) / 3;
-        const kPlanar = 12.0;
-        const restore = scale(planeNorm, -kPlanar * avgProj);
-        forces[ic].x -= restore.x;
-        forces[ic].y -= restore.y;
-        forces[ic].z -= restore.z;
-        for (const idxN of [i0, i1, i2]) {
-          forces[idxN].x += restore.x / 3;
-          forces[idxN].y += restore.y / 3;
-          forces[idxN].z += restore.z / 3;
+        const rawNorm = cross(sub(v1, v0), sub(v2, v0));
+        if (Math.hypot(rawNorm.x, rawNorm.y, rawNorm.z) > 1e-4) {
+          const planeNorm = norm(rawNorm);
+          const nbrIdxList = nbrs.map((n) => idxMap.get(n.neighborId)!);
+          const avgProj =
+            nbrIdxList.reduce((acc, idxN) => acc + dot(sub(graph.atoms[idxN].position, pc), planeNorm), 0) /
+            nbrIdxList.length;
+          const kPlanar = 7.0;
+          const restore = scale(planeNorm, -kPlanar * avgProj);
+          forces[ic].x -= restore.x;
+          forces[ic].y -= restore.y;
+          forces[ic].z -= restore.z;
+          for (const idxN of nbrIdxList) {
+            forces[idxN].x += restore.x / nbrIdxList.length;
+            forces[idxN].y += restore.y / nbrIdxList.length;
+            forces[idxN].z += restore.z / nbrIdxList.length;
+          }
         }
       }
     }
 
-    // 3d. Non-bonded steric repulsion between non-bonded pairs (1-3 and 1-4+ atoms)
-    const bondedSet = new Set<string>();
-    for (const b of graph.bonds) {
-      bondedSet.add(`${b.from}:${b.to}`);
-      bondedSet.add(`${b.to}:${b.from}`);
+    // 3c-2. Coplanar dihedral flattening for C=C / sp2=sp2 double bonds
+    for (const grp of doubleBondPlaneGroups) {
+      let centroid = { x: 0, y: 0, z: 0 };
+      for (const i of grp.subIndices) centroid = add(centroid, graph.atoms[i].position);
+      centroid = scale(centroid, 1 / grp.subIndices.length);
+
+      const pa = graph.atoms[grp.aIdx].position;
+      const pc = graph.atoms[grp.cIdx].position;
+      const aNbrs = grp.subIndices.filter((i) => i !== grp.aIdx && i !== grp.cIdx && (adj.get(graph.atoms[grp.aIdx].id) ?? []).some((n) => idxMap.get(n.neighborId) === i));
+      const cNbrs = grp.subIndices.filter((i) => i !== grp.aIdx && i !== grp.cIdx && (adj.get(graph.atoms[grp.cIdx].id) ?? []).some((n) => idxMap.get(n.neighborId) === i));
+      if (aNbrs.length === 0 || cNbrs.length === 0) continue;
+
+      const va1 = sub(graph.atoms[aNbrs[0]].position, pa);
+      const va2 = aNbrs[1] !== undefined ? sub(graph.atoms[aNbrs[1]].position, pa) : sub(pc, pa);
+      const vc1 = sub(graph.atoms[cNbrs[0]].position, pc);
+      const vc2 = cNbrs[1] !== undefined ? sub(graph.atoms[cNbrs[1]].position, pc) : sub(pa, pc);
+      const nAraw = cross(va1, va2);
+      const nCraw = cross(vc1, vc2);
+      if (Math.hypot(nAraw.x, nAraw.y, nAraw.z) < 1e-4 || Math.hypot(nCraw.x, nCraw.y, nCraw.z) < 1e-4) continue;
+      const nA = norm(nAraw);
+      const nC = norm(nCraw);
+      const sign = dot(nA, nC) >= 0 ? 1 : -1;
+      const nTarget = norm(add(nA, scale(nC, sign)));
+      const kTorsion = 4.5;
+      for (const i of grp.subIndices) {
+        const dPlane = dot(sub(graph.atoms[i].position, centroid), nTarget);
+        const restore = scale(nTarget, -kTorsion * dPlane);
+        forces[i].x += restore.x;
+        forces[i].y += restore.y;
+        forces[i].z += restore.z;
+      }
     }
+
+    // 3c-3. Aromatic ring & exocyclic substituent planarity
+    for (const ar of aromaticRingPlaneGroups) {
+      let cRing = { x: 0, y: 0, z: 0 };
+      for (const i of ar.ringIndices) cRing = add(cRing, graph.atoms[i].position);
+      cRing = scale(cRing, 1 / ar.ringIndices.length);
+      let nSum = { x: 0, y: 0, z: 0 };
+      for (let k = 0; k < ar.ringIndices.length; k++) {
+        const p1 = sub(graph.atoms[ar.ringIndices[k]].position, cRing);
+        const p2 = sub(graph.atoms[ar.ringIndices[(k + 1) % ar.ringIndices.length]].position, cRing);
+        nSum = add(nSum, cross(p1, p2));
+      }
+      if (Math.hypot(nSum.x, nSum.y, nSum.z) < 1e-4) continue;
+      const nRing = norm(nSum);
+      const kAromatic = 7.5;
+      for (const i of ar.allIndices) {
+        const dPlane = dot(sub(graph.atoms[i].position, cRing), nRing);
+        const restore = scale(nRing, -kAromatic * dPlane);
+        forces[i].x += restore.x;
+        forces[i].y += restore.y;
+        forces[i].z += restore.z;
+      }
+    }
+
+    // 3d. Non-bonded steric repulsion strictly for 1-4+ / disconnected pairs
     for (let i = 0; i < nAtoms; i++) {
       for (let j = i + 1; j < nAtoms; j++) {
         const a = graph.atoms[i];
         const b = graph.atoms[j];
-        if (bondedSet.has(`${a.id}:${b.id}`)) continue;
+        if (skipStericSet.has(`${a.id}:${b.id}`)) continue;
         const dVec = sub(a.position, b.position);
         const distSq = dVec.x * dVec.x + dVec.y * dVec.y + dVec.z * dVec.z;
-        const minSteric = 1.65;
+        const minSteric = a.element === 'H' || b.element === 'H' ? 1.45 : 1.75;
         if (distSq < minSteric * minSteric && distSq > 1e-5) {
           const dist = Math.sqrt(distSq);
           const rep = (1.6 * (minSteric - dist)) / dist;
@@ -420,14 +633,19 @@ export function solveMolecular3DGeometry(graph: MolecularGraph): MolecularGraph 
       }
     }
 
-    // Integrate positions with damping
-    const dt = 0.018;
+    // Integrate positions with annealed displacement cap to eliminate oscillation
+    const dt = 0.008;
+    const annealRatio = step < relaxSteps * 0.65 ? 1 : 1 - (step - relaxSteps * 0.65) / (relaxSteps * 0.35);
+    const maxStep = 0.012 + 0.048 * annealRatio;
     for (let i = 0; i < nAtoms; i++) {
-      const fLen = Math.hypot(forces[i].x, forces[i].y, forces[i].z);
-      const clamp = fLen > 12 ? 12 / fLen : 1;
-      graph.atoms[i].position.x += forces[i].x * clamp * dt;
-      graph.atoms[i].position.y += forces[i].y * clamp * dt;
-      graph.atoms[i].position.z += forces[i].z * clamp * dt;
+      const dx = forces[i].x * dt;
+      const dy = forces[i].y * dt;
+      const dz = forces[i].z * dt;
+      const stepLen = Math.hypot(dx, dy, dz);
+      const scaleStep = stepLen > maxStep ? maxStep / stepLen : 1;
+      graph.atoms[i].position.x += dx * scaleStep;
+      graph.atoms[i].position.y += dy * scaleStep;
+      graph.atoms[i].position.z += dz * scaleStep;
     }
   }
 

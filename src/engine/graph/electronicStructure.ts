@@ -17,8 +17,11 @@ export function getAdjacency(graph: Pick<MolecularGraph, 'atoms' | 'bonds'>): Ma
   return adj;
 }
 
-export function computeVseprGeometryName(steric: number, lonePairs: number): { notation: string; nameZh: string } {
+export function computeVseprGeometryName(steric: number, lonePairs: number, hybridization?: Hybridization): { notation: string; nameZh: string } {
   const bondDomains = Math.max(0, steric - lonePairs);
+  if (hybridization === 'dsp2' && bondDomains === 4 && lonePairs === 0) {
+    return { notation: 'AX4 (dsp2)', nameZh: '平面正方形 (90°)' };
+  }
   if (steric <= 1) return { notation: 'AX', nameZh: '单原子 / 双原子线性' };
   const notation = `AX${bondDomains}${lonePairs > 0 ? `E${lonePairs}` : ''}`;
 
@@ -71,7 +74,7 @@ export function chooseCentralAtomId(graph: Pick<MolecularGraph, 'atoms' | 'bonds
   if (graph.atoms.length === 1) return graph.atoms[0].id;
   const adj = getAdjacency(graph);
 
-  // Prefer heaviest-degree non-H atom; break ties by lower EN (if non-H) and non-O/non-Halogen
+  // Prefer heaviest-degree non-H atom; give coordination metal centers strong priority
   let bestId = graph.atoms[0].id;
   let bestScore = -1e9;
   for (const a of graph.atoms) {
@@ -79,6 +82,7 @@ export function chooseCentralAtomId(graph: Pick<MolecularGraph, 'atoms' | 'bonds
     const el = getElementData(a.element);
     let score = deg * 100;
     if (a.element === 'H') score -= 1000;
+    if (el.category === 'metal' && deg >= 2) score += 220;
     if (a.element === 'C') score += 45;
     if (a.element === 'F' || a.element === 'Cl' || a.element === 'Br' || a.element === 'I') {
       if (deg <= 1) score -= 50;
@@ -220,9 +224,7 @@ export function computeElectronicStructure(graph: MolecularGraph): MolecularGrap
     }
 
     // Lone pairs calculation
-    if (el.category === 'metal' && neighbors.length === 0) {
-      atom.lonePairs = 0;
-    } else if (el.category === 'metal' && atom.formalCharge > 0) {
+    if (el.category === 'metal' && el.symbol !== 'Pb' && el.symbol !== 'Sn') {
       atom.lonePairs = 0;
     } else if (el.symbol === 'B' || el.symbol === 'Be' || el.symbol === 'Al') {
       // Electron-deficient centers like BF3, BeCl2, AlCl3 have 0 lone pairs unless negatively charged
@@ -231,6 +233,12 @@ export function computeElectronicStructure(graph: MolecularGraph): MolecularGrap
     } else {
       const nonBondingElectrons = Math.max(0, el.valenceElectrons - atom.formalCharge - bondOrderSum);
       atom.lonePairs = Math.max(0, Math.round(nonBondingElectrons / 2));
+    }
+
+    // Period 2 octet cap (e.g., 4-coordinate N in [Cu(NH3)4]2+, [Ag(NH3)2]+, NH3·H2O cannot exceed 4 electron pairs)
+    if (el.period === 2) {
+      const maxLP = Math.max(0, 4 - Math.ceil(bondOrderSum));
+      atom.lonePairs = Math.min(atom.lonePairs, maxLP);
     }
 
     atom.stericNumber = atom.sigmaBonds + atom.lonePairs;
@@ -245,21 +253,27 @@ export function computeElectronicStructure(graph: MolecularGraph): MolecularGrap
     atom.partialCharge = Number(partial.toFixed(3));
   }
 
-  // Second pass: hybridization (checking conjugation with adjacent pi bonds)
+  // Second pass: hybridization (checking conjugation with adjacent C pi bonds)
   for (const atom of graph.atoms) {
     const neighbors = adj.get(atom.id) ?? [];
-    const hasAdjacentPi = neighbors.some(({ neighborId, bond }) => {
-      if (bond.order >= 1.5) return true;
+    const hasAdjacentCarbonPi = neighbors.some(({ neighborId }) => {
       const nbr = atomMap.get(neighborId);
-      return nbr ? nbr.piBonds > 0 : false;
+      return nbr ? nbr.element === 'C' && nbr.piBonds > 0 : false;
     });
     if (atom.element === 'H' || atom.sigmaBonds === 0) {
       atom.hybridization = 'none';
+    } else if (atom.element === 'Cu' && atom.sigmaBonds === 4 && atom.lonePairs === 0) {
+      atom.hybridization = 'dsp2';
     } else if (getElementData(atom.element).category === 'metal' && atom.element !== 'Be' && atom.element !== 'Al') {
-      // Transition metal complex centers (e.g. Cu2+, Ag+) keep simplified coordination steric
-      atom.hybridization = atom.stericNumber === 4 ? 'sp3' : atom.stericNumber === 2 ? 'sp' : 'none';
+      // Transition metal complex centers (e.g. Ag+, Fe3+, Cu2+)
+      atom.hybridization = atom.stericNumber === 4 ? 'sp3' : atom.stericNumber === 3 ? 'sp2' : atom.stericNumber === 2 ? 'sp' : 'none';
     } else {
-      atom.hybridization = getHybridizationFromSteric(atom.stericNumber, hasAdjacentPi && (atom.element === 'O' || atom.element === 'N' || atom.element === 'S'), atom.lonePairs);
+      const canConjugateToSp2 =
+        (atom.element === 'O' || atom.element === 'N') &&
+        atom.piBonds === 0 &&
+        atom.sigmaBonds <= 3 &&
+        hasAdjacentCarbonPi;
+      atom.hybridization = getHybridizationFromSteric(atom.stericNumber, canConjugateToSp2, atom.lonePairs);
     }
   }
 
@@ -291,7 +305,7 @@ export function computeElectronicStructure(graph: MolecularGraph): MolecularGrap
       graph.vseprNotation = 'AX';
       graph.geometryNameZh = '直线形 (双原子)';
     } else {
-      const { notation, nameZh } = computeVseprGeometryName(cAtom.stericNumber, cAtom.lonePairs);
+      const { notation, nameZh } = computeVseprGeometryName(cAtom.stericNumber, cAtom.lonePairs, cAtom.hybridization);
       graph.vseprNotation = notation;
       graph.geometryNameZh = nameZh;
     }

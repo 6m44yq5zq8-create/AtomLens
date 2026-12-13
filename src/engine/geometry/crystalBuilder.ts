@@ -343,19 +343,22 @@ export function buildCrystalGraph(crystalKey: string, supercellSize = 1): Molecu
 
   const sites: CrystalAtomSite[] = [];
   const n = Math.max(1, Math.min(2, supercellSize));
+  const nx = rec.key === 'graphite' ? (n === 1 ? 2 : 3) : n;
+  const ny = rec.key === 'graphite' ? (n === 1 ? 2 : 3) : n;
+  const nz = rec.key === 'graphite' ? 1 : n;
 
-  // Generate lattice points including boundary face/vertex images inside [0, n]
+  // Generate lattice points including boundary face/vertex images inside [0, nx] x [0, ny] x [0, nz]
   let idx = 1;
   const seenPos = new Set<string>();
 
-  for (let ix = 0; ix <= n; ix++) {
-    for (let iy = 0; iy <= n; iy++) {
-      for (let iz = 0; iz <= n; iz++) {
+  for (let ix = 0; ix <= nx; ix++) {
+    for (let iy = 0; iy <= ny; iy++) {
+      for (let iz = 0; iz <= nz; iz++) {
         for (const b of rec.basis) {
           const fx = ix + b.fx;
           const fy = iy + b.fy;
           const fz = iz + b.fz;
-          if (fx > n + 0.01 || fy > n + 0.01 || fz > n + 0.01) continue;
+          if (fx > nx + 0.01 || fy > ny + 0.01 || fz > nz + 0.01) continue;
           if (fx < -0.01 || fy < -0.01 || fz < -0.01) continue;
           const key = `${fx.toFixed(3)}:${fy.toFixed(3)}:${fz.toFixed(3)}:${b.element}`;
           if (seenPos.has(key)) continue;
@@ -385,11 +388,12 @@ export function buildCrystalGraph(crystalKey: string, supercellSize = 1): Molecu
   }
 
   // Center crystal around origin
-  const center = fracToCart(n / 2, n / 2, n / 2, rec);
+  const center = fracToCart(nx / 2, ny / 2, nz / 2, rec);
+  const originOffset = { x: -center.x, y: -center.y, z: -center.z };
   for (const s of sites) {
-    s.position.x -= center.x;
-    s.position.y -= center.y;
-    s.position.z -= center.z;
+    s.position.x += originOffset.x;
+    s.position.y += originOffset.y;
+    s.position.z += originOffset.z;
   }
 
   // Generate nearest-neighbor coordination bonds
@@ -466,6 +470,8 @@ export function buildCrystalGraph(crystalKey: string, supercellSize = 1): Molecu
     betaDeg: rec.beta,
     gammaDeg: rec.gamma,
     formulaUnitsZ: rec.Z,
+    supercellSize: n,
+    originOffset,
     coordinationDescZh: rec.coordinationDescZh,
     packingEfficiencyPct: rec.packingEfficiencyPct,
     unitCellContributions: rec.contributions,
@@ -493,8 +499,8 @@ export function buildCrystalGraph(crystalKey: string, supercellSize = 1): Molecu
       .toFixed(2)
   );
 
-  // Build representative AtomNodes from primary unit cell sites for CoreInspector interoperability
-  const atoms = sites.slice(0, 28).map((s) => ({
+  // Build AtomNodes from all crystal sites for full CoreInspector click interoperability
+  const atoms = sites.map((s) => ({
     id: s.id,
     element: s.element,
     formalCharge: s.formalCharge,
@@ -512,7 +518,7 @@ export function buildCrystalGraph(crystalKey: string, supercellSize = 1): Molecu
   }));
 
   return {
-    id: `crystal_${rec.key}_${Date.now()}`,
+    id: `crystal_${rec.key}_${n}_${Date.now()}`,
     rawInput: crystalKey,
     formula: rec.formula,
     displayFormula: rec.formula,

@@ -7,23 +7,35 @@ interface FormulaTextProps {
 
 /**
  * Formats chemical formulas with proper subscripts & ionic superscripts without raw HTML injection.
- * Handles e.g. H2O, SO4^2-, Fe3+, CH3COOH, [Cu(NH3)4]2+, C2H5OH.
+ * Handles H2O, SO4^2-, Fe3+, NH4+, MnO4-, Al(OH)4-, CH3COOH, [Cu(NH3)4]2+, C2H5OH, etc.
  */
 export const FormulaText: React.FC<FormulaTextProps> = ({ formula, className = '' }) => {
   const tokens: React.ReactNode[] = [];
   let s = formula.trim();
 
-  // Extract trailing charge (e.g. ^2-, 2+, +, -)
+  // Extract trailing charge consistently with extractChargeAndCore
   let chargeStr = '';
-  const caretM = s.match(/^(.+?)\^(\d*[+-])$/);
-  if (caretM) {
-    s = caretM[1];
-    chargeStr = caretM[2];
+  const bracketM = s.match(/^(\[.+\])\^?(\d*[+-])$/);
+  if (bracketM) {
+    s = bracketM[1];
+    chargeStr = bracketM[2];
   } else {
-    const tailM = s.match(/^(.+?)(\d*[+-])$/);
-    if (tailM && !/[+-]$/.test(tailM[1])) {
-      s = tailM[1];
-      chargeStr = tailM[2];
+    const caretM = s.match(/^(.+?)\^(\d*[+-])$/);
+    if (caretM) {
+      s = caretM[1];
+      chargeStr = caretM[2];
+    } else {
+      const monoM = s.match(/^([A-Z][a-z]?)(\d*[+-])$/);
+      if (monoM) {
+        s = monoM[1];
+        chargeStr = monoM[2];
+      } else {
+        const polyM = s.match(/^(.+?)([+-])$/);
+        if (polyM && !/[+-]$/.test(polyM[1])) {
+          s = polyM[1];
+          chargeStr = polyM[2];
+        }
+      }
     }
   }
 
@@ -50,4 +62,31 @@ export const FormulaText: React.FC<FormulaTextProps> = ({ formula, className = '
   }
 
   return <span className={`tabular ${className}`.trim()}>{tokens}</span>;
+};
+
+/**
+ * Renders an equation string (such as ionic equation) with proper chemical subscripts/superscripts per token.
+ */
+export const EquationText: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
+  const parts = text.split(/(\s+|\s=\s|\s⇌\s|\s\+\s)/);
+  return (
+    <span className={`tabular ${className}`.trim()}>
+      {parts.map((part, idx) => {
+        if (!part || /^\s+$/.test(part) || part === '+' || part === '=' || part === '⇌') {
+          return <React.Fragment key={idx}>{part}</React.Fragment>;
+        }
+        // Handle leading stoichiometric coefficient and trailing gas/precipitate arrows
+        const m = part.match(/^(\d*)([A-Za-z\[].*?)(↑|↓)?$/);
+        if (!m) return <React.Fragment key={idx}>{part}</React.Fragment>;
+        const [, coeff, coreFormula, arrow] = m;
+        return (
+          <React.Fragment key={idx}>
+            {coeff ? <span>{coeff}</span> : null}
+            <FormulaText formula={coreFormula} />
+            {arrow ?? ''}
+          </React.Fragment>
+        );
+      })}
+    </span>
+  );
 };

@@ -76,8 +76,12 @@ export function finalizeMolecularGraph(graph: MolecularGraph, preserveRawLabel =
 function looksLikeSmiles(input: string): boolean {
   const s = input.trim();
   if (s === 'C' || s === 'CO' || s === 'CO2' || s === 'CS2' || s === 'CN-' || s === 'CN') return false;
+  // Reject inorganic bare ions (with +/- suffix) unless formatted as SMILES bracket complex like [NH4+] or c1ccccc1
+  if (/([+-]$|\^\d*[+-]$)/.test(s) && !/^\[/.test(s)) return false;
+  if (/^(Cl|Ca|Cu|Cr|Co|Cs|Cd|Ce)/.test(s)) return false;
   if (/^c1ccccc1/.test(s) || /[cnos]1/.test(s)) return true;
   if (/^\[\w+[+-]?\d*\]$/.test(s)) return false;
+  if (!/C(?![a-z])/.test(s)) return false;
   if (/^C[C(=#)\d\[\]NOSFClBrI+-]+$/.test(s) && !/CH\d|H\d|OH$|COOH$|CHO$|COONa$|Na$|K$|Ca$|Fe$|Cu$|Ag$|Al$/.test(s)) {
     if (s.length <= 2) return false;
     if (!/\d/.test(s) || /\(=O\)|1/.test(s)) return true;
@@ -285,9 +289,10 @@ function condensedOrganicToSmiles(raw: string): string | null {
   };
   if (directMap[s]) return directMap[s];
 
-  // Check if it looks like an organic formula (contains C + H/O/N/halogen and NO metal unless salt)
+  // Check if it looks like an organic formula (contains actual C atom and NO ionic charge)
+  if (/[+-]$|\^/.test(s)) return null;
   if (!/^[\w()=#-]+$/.test(s)) return null;
-  if (!s.includes('C') || /^(CO2|CO|CS2|Ca|Na|K|Fe|Cu|Al|Mg|Zn|Ba|Ag|Pb|Cr|Mn|NH4|H2CO3)/.test(s)) {
+  if (!/C(?![a-z])/.test(s) || /^(CO2|CO|CS2|Ca|Na|K|Fe|Cu|Al|Mg|Zn|Ba|Ag|Pb|Cr|Mn|NH4|H2CO3|Cl)/.test(s)) {
     return null;
   }
 

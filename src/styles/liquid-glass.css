@@ -104,6 +104,16 @@
   font-family: var(--font-sans);
 }
 
+select.glass-input {
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+select.glass-input option {
+  background: var(--surface-solid);
+  color: var(--ink-primary);
+}
+
 .segmented-control {
   display: inline-flex;
   align-items: center;
@@ -112,6 +122,23 @@
   border-radius: 10px;
   background: var(--glass-bg-subtle);
   border: 0.5px solid var(--hairline);
+}
+
+.segmented-control--full {
+  display: flex;
+  width: 100%;
+}
+
+.segmented-control--full .segmented-control__item {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 5px 4px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.segmented-control--compact .segmented-control__item {
+  padding: 4px 7px;
 }
 
 .segmented-control__item {
