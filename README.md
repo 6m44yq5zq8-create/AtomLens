@@ -73,21 +73,28 @@ npm run build        # 构建生产包
 npm run dev          # 启动本地开发服务器
 ```
 
-## Windows 安装包 (.exe)
+## 桌面端安装包与三平台 Release (Windows / macOS / Linux)
 
-应用通过 Electron + electron-builder 打包为 NSIS 安装程序，由 GitHub Actions 在 `windows-latest` 上构建。
+应用通过 Electron + `electron-builder` 打包，支持三平台桌面安装包与 GitHub Releases 检查更新：
 
-**获取方式**
+- **Windows**：`AtomLens-Setup-<version>-win-x64.exe`（NSIS 安装程序）
+- **macOS**：`AtomLens-<version>-mac-arm64.dmg` / `mac-x64.dmg`（及 `.zip`）
+- **Linux**：`AtomLens-<version>-linux-x86_64.AppImage` 与 `AtomLens-<version>-linux-amd64.deb`
 
-1. 打开仓库 **Actions** 页 → 选择 **Build Windows Installer** → **Run workflow**（PR / 推送到 main 也会自动触发）。
-2. 运行完成后在该次运行底部 **Artifacts** 下载 `AtomLens-Windows-Installer`，解压得到 `AtomLens-Setup-<version>.exe`。
-3. 推送形如 `v1.0.0` 的 tag 时，安装包还会自动附加到对应的 GitHub Release。
+**通过 GitHub Actions 生成三平台 Release**
 
-**本地命令**
+1. **方式一（手动触发生成 Release）**：打开仓库 **Actions** 页 → 选择 **Build & Release** → **Run workflow**，在 `release_tag` 填入版本号（如 `v1.0.1`，留空则仅生成 Artifacts 下载包），运行完成后将在仓库 **Releases** 页面自动发布三平台安装包。
+2. **方式二（Tag 推送触发）**：推送 `git tag v1.0.1 && git push origin v1.0.1` 自动构建并生成对应 Release。
+3. **应用内检查更新**：点击顶栏右上角下载图标，可自动检测 GitHub 最新 Release、匹配当前操作系统与架构的安装包，并在应用内下载并启动安装。
+
+**本地桌面运行与打包命令**
 
 ```bash
-npm run electron:dev   # 先 npm run build，再以 Electron 窗口运行
-npm run dist:win       # 构建 Windows 安装包（输出到 release/，建议在 Windows 上执行）
+npm run electron:dev   # 先 npm run build，再启动 Electron 桌面窗口
+npm run dist:win       # 构建 Windows .exe 安装包（输出至 release/）
+npm run dist:mac       # 构建 macOS .dmg / .zip（建议在 macOS 上执行）
+npm run dist:linux     # 构建 Linux .AppImage 与 .deb
 ```
 
-安装包未做代码签名，Windows SmartScreen 首次运行可能提示"未知发布者"。
+安装包未做商业代码签名，Windows SmartScreen 或 macOS Gatekeeper 首次打开时可能出现未签名提示。
+

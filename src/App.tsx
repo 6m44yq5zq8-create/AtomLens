@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { AppProvider, useAppContext } from './context/AppContext';
 import { TopNavBar } from './components/layout/TopNavBar';
 import { CoreInspector } from './components/inspector/CoreInspector';
+import { UpdateModal } from './components/updater/UpdateModal';
 import { StructureStudioView } from './modules/StructureStudioView';
 import { BondAnimationView } from './modules/BondAnimationView';
 import { ReactionDeductionView } from './modules/ReactionDeductionView';
@@ -55,6 +56,7 @@ const WorkspaceShell: React.FC = () => {
           </>
         )}
       </main>
+      <UpdateModal />
     </div>
   );
 };

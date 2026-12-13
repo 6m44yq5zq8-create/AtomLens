@@ -39,8 +39,8 @@
   --status-err-bg: rgba(185, 28, 28, 0.08);
 
   /* Fonts */
-  --font-sans: 'SF Pro Display', 'Inter', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Menlo', monospace;
+  --font-sans: 'SF Pro Display', 'Inter', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'Ubuntu', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Menlo', 'Liberation Mono', 'DejaVu Sans Mono', monospace;
 
   /* Geometry */
   --radius-lg: 18px;
