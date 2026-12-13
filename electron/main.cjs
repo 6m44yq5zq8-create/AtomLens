@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, nativeTheme, shell } = require('electron');
 const path = require('path');
 
 function createWindow() {
@@ -8,7 +8,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     title: 'AtomLens',
-    backgroundColor: '#eef2f6',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#10141c' : '#eef2f6',
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

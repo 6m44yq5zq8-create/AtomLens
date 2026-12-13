@@ -5,13 +5,36 @@ import { parseSubstance } from '../engine/graph/parser';
 import { solveReaction } from '../engine/reactions/reactionSolver';
 
 export type WorkspaceTab = 'structure' | 'animation' | 'deduction' | 'lab';
-export type ThemeMode = 'light' | 'dark';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
+
+const THEME_STORAGE_KEY = 'atomlens.theme';
+
+function readStoredThemePreference(): ThemePreference {
+  try {
+    const val = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (val === 'system' || val === 'light' || val === 'dark') return val;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'system';
+}
+
+function getSystemDark(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
 
 interface AppContextValue {
   activeTab: WorkspaceTab;
   setActiveTab: (tab: WorkspaceTab) => void;
-  theme: ThemeMode;
-  toggleTheme: () => void;
+  themePreference: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  setThemePreference: (pref: ThemePreference) => void;
+
+  inspectorOpen: boolean;
+  setInspectorOpen: (open: boolean) => void;
+  toggleInspector: () => void;
 
   // Global Core Inspector synchronized state
   selectedSubstance: MolecularGraph;
@@ -31,7 +54,12 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('structure');
-  const [theme, setTheme] = useState<ThemeMode>('light');
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(readStoredThemePreference);
+  const [systemIsDark, setSystemIsDark] = useState<boolean>(getSystemDark);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1040 : true
+  );
+
   const [selectedSubstance, setSelectedSubstance] = useState<MolecularGraph>(() => parseSubstance('H2O'));
   const [selectedAtomId, setSelectedAtomId] = useState<string | null>(null);
   const [selectedBondId, setSelectedBondId] = useState<string | null>(null);
@@ -39,12 +67,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     solveReaction(['CH3COOH', 'CH3CH2OH'], { temperature: 'heat', catalyst: 'H2SO4_conc' })
   );
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+  const resolvedTheme: ResolvedTheme =
+    themePreference === 'system' ? (systemIsDark ? 'dark' : 'light') : themePreference;
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemIsDark(e.matches);
+    setSystemIsDark(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
+    document.documentElement.style.colorScheme = resolvedTheme;
+  }, [resolvedTheme]);
+
+  const setThemePreference = useCallback((pref: ThemePreference) => {
+    setThemePreferenceState(pref);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, pref);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
+  const toggleInspector = useCallback(() => {
+    setInspectorOpen((v) => !v);
   }, []);
 
   const selectSubstance = useCallback((formulaOrGraph: string | MolecularGraph, switchToStructure = false) => {
@@ -75,8 +129,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         activeTab,
         setActiveTab,
-        theme,
-        toggleTheme,
+        themePreference,
+        resolvedTheme,
+        setThemePreference,
+        inspectorOpen,
+        setInspectorOpen,
+        toggleInspector,
         selectedSubstance,
         selectedAtomId,
         selectedBondId,

@@ -177,7 +177,7 @@ export function buildReactionTrajectory(reaction: ReactionResult): ReactionTraje
       transitionBarrierKj: barrierPeak,
       sampleFrame: (p) => ({
         progress: p,
-        phaseZh: '未发生化学反应（活化能垒过高或热力学非自发）',
+        phaseZh: '未发生反应',
         phaseIndex: 0,
         atoms: rSide.atoms.map((a) => ({
           id: a.instId,
@@ -360,16 +360,16 @@ export function buildReactionTrajectory(reaction: ReactionResult): ReactionTraje
   const sampleFrame = (rawProgress: number): ReactionAnimationFrame => {
     const t = Math.max(0, Math.min(1, rawProgress));
     let phaseIndex: 0 | 1 | 2 | 3 = 0;
-    let phaseZh = '阶段 I · 反应物分子碰撞趋近';
+    let phaseZh = '反应物趋近';
     if (t >= 0.25 && t < 0.55) {
       phaseIndex = 1;
-      phaseZh = '阶段 II · 过渡态活化络合物与电子云重排';
+      phaseZh = '过渡态';
     } else if (t >= 0.55 && t < 0.85) {
       phaseIndex = 2;
-      phaseZh = '阶段 III · 旧键断裂与新键形成 (杂化构型重塑)';
+      phaseZh = '断键与成键';
     } else if (t >= 0.85) {
       phaseIndex = 3;
-      phaseZh = '阶段 IV · 产物分子弛豫与分离';
+      phaseZh = '产物分离';
     }
 
     // Smooth piecewise interpolation: start (0) -> ts (0.48) -> end (1.0)

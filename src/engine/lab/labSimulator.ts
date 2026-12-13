@@ -33,6 +33,7 @@ export interface LabLogEntry {
   messageZh: string;
   equationText?: string;
   phenomenaZh?: string[];
+  reaction?: ReactionResult;
   category: 'reagent' | 'reaction' | 'condition' | 'system';
 }
 
@@ -78,7 +79,7 @@ export function createInitialLabState(): LabState {
       {
         id: 'log_init',
         step: 0,
-        messageZh: '已初始化 100 mL 纯净水反应体系 (25.0 °C, pH 7.00)',
+        messageZh: '初始纯净水 100 mL（25.0 °C，pH 7.00）',
         category: 'system',
       },
     ],
@@ -350,9 +351,10 @@ function runReactionSweep(state: LabState): LabState {
     next.reactionLog.unshift({
       id: `log_${next.stepCount}_${Date.now()}`,
       step: next.stepCount,
-      messageZh: `${rxn.categoryZh}（反应进度 ξ = ${xi.toFixed(3)} mol）`,
+      messageZh: `${rxn.categoryZh}（ξ = ${xi.toFixed(3)} mol）`,
       equationText: rxn.equationText,
       phenomenaZh: rxn.phenomenaZh,
+      reaction: rxn,
       category: 'reaction',
     });
 
@@ -384,7 +386,7 @@ export function addReagentToLab(
       {
         id: `log_add_${stepCount}_${Date.now()}`,
         step: stepCount,
-        messageZh: `滴加试剂 ${g.nameZh} (${g.formula}) ${moles.toFixed(2)} mol`,
+        messageZh: `加入 ${g.nameZh}（${g.formula}）${moles.toFixed(2)} mol`,
         category: 'reagent',
       },
       ...state.reactionLog,
@@ -428,7 +430,7 @@ export function updateLabControls(
     next.reactionLog.unshift({
       id: `log_heat_${stepCount}`,
       step: stepCount,
-      messageZh: updates.heaterOn ? '开启酒精灯加热装置 (温度升至 ~82 °C)' : '撤去热源，体系逐渐冷却',
+      messageZh: updates.heaterOn ? '开启加热（~82 °C）' : '停止加热',
       category: 'condition',
     });
   }
@@ -436,7 +438,7 @@ export function updateLabControls(
     next.reactionLog.unshift({
       id: `log_elec_${stepCount}`,
       step: stepCount,
-      messageZh: updates.electrolysisOn ? '接通直流电解电源 (惰性石墨电极)' : '断开直流电解电源',
+      messageZh: updates.electrolysisOn ? '接通直流电解' : '断开直流电解',
       category: 'condition',
     });
   }
@@ -444,7 +446,7 @@ export function updateLabControls(
     next.reactionLog.unshift({
       id: `log_cat_${stepCount}`,
       step: stepCount,
-      messageZh: updates.catalyst ? `加入催化剂/反应条件: ${updates.catalyst}` : '移除催化剂',
+      messageZh: updates.catalyst ? `加入催化剂：${updates.catalyst}` : '移除催化剂',
       category: 'condition',
     });
   }
