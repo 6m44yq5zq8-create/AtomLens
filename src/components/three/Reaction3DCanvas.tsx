@@ -46,6 +46,7 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
   onSelectSpeciesRef.current = onSelectSpeciesFormula;
   const lastReactionKeyRef = useRef<string>('');
   const lastResetSignalRef = useRef<number>(resetSignal);
+  const hasUserInteractedRef = useRef<boolean>(false);
 
   const refs = useRef<{
     renderer?: THREE.WebGLRenderer;
@@ -68,12 +69,19 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
     const sphere = new THREE.Sphere();
     box.getCenter(center);
     box.getBoundingSphere(sphere);
-    const radius = Math.max(2.2, sphere.radius);
+    const radius = Math.max(1.8, sphere.radius);
     const fovV = (camera.fov * Math.PI) / 180;
-    const fovH = 2 * Math.atan(Math.tan(fovV / 2) * Math.max(0.6, camera.aspect));
-    const dist = (radius / Math.sin(Math.min(fovV, fovH) / 2)) * 1.15;
+    const fovH = 2 * Math.atan(Math.tan(fovV / 2) * Math.max(0.5, camera.aspect));
+    const minHalfFov = Math.min(fovV, fovH) / 2;
+    const dist = (radius / Math.sin(minHalfFov)) * 1.35;
 
-    camera.position.set(center.x, center.y + dist * 0.2, center.z + dist * 0.96);
+    camera.near = Math.max(0.05, dist * 0.005);
+    camera.far = Math.max(180, dist * 10);
+    camera.updateProjectionMatrix();
+    controls.minDistance = Math.max(1.5, Math.min(2.8, radius * 0.75));
+    controls.maxDistance = Math.max(50, dist * 4);
+
+    camera.position.set(center.x, center.y + dist * 0.18, center.z + dist * 0.96);
     controls.target.copy(center);
     controls.update();
   }, []);
@@ -89,24 +97,35 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
       return;
     }
 
-    const w = Math.max(260, container.clientWidth);
-    const h = Math.max(240, container.clientHeight);
+    const rect = container.getBoundingClientRect();
+    const w = Math.max(
+      1,
+      Math.round(rect.width || container.clientWidth || container.parentElement?.clientWidth || 640)
+    );
+    const h = Math.max(
+      1,
+      Math.round(rect.height || container.clientHeight || container.parentElement?.clientHeight || 480)
+    );
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
     renderer.domElement.style.cursor = 'grab';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 120);
+    const camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 180);
     camera.position.set(0, 1.5, 9.2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 2.5;
-    controls.maxDistance = 36;
+    controls.screenSpacePanning = true;
+    controls.minDistance = 1.5;
+    controls.maxDistance = 50;
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.2);
     scene.add(hemi);
@@ -130,14 +149,19 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
     let down = false;
 
     const hitTest = (e: PointerEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      const elRect = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
+        ((e.clientX - elRect.left) / Math.max(1, elRect.width)) * 2 - 1,
+        -((e.clientY - elRect.top) / Math.max(1, elRect.height)) * 2 + 1
       );
       raycaster.setFromCamera(ndc, camera);
       return raycaster.intersectObjects(group.children, true);
     };
+
+    const onControlsStart = () => {
+      hasUserInteractedRef.current = true;
+    };
+    controls.addEventListener('start', onControlsStart);
 
     const onDown = (e: PointerEvent) => {
       down = true;
@@ -159,21 +183,34 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
         onSelectSpeciesRef.current(hits[0].object.userData.speciesFormula);
       }
     };
-    const onDblClick = () => fitCamera();
+    const onDblClick = () => {
+      hasUserInteractedRef.current = false;
+      fitCamera();
+    };
 
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerup', onUp);
     renderer.domElement.addEventListener('dblclick', onDblClick);
 
+    let lastW = w;
+    let lastH = h;
     const ro = new ResizeObserver((entries) => {
       const ent = entries[0];
       if (!ent) return;
-      const cw = Math.max(120, ent.contentRect.width);
-      const ch = Math.max(120, ent.contentRect.height);
+      const cw = Math.round(ent.contentRect.width);
+      const ch = Math.round(ent.contentRect.height);
+      if (cw < 2 || ch < 2) return;
+      if (Math.abs(cw - lastW) <= 1 && Math.abs(ch - lastH) <= 1) return;
+
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
-      renderer.setSize(cw, ch);
+      renderer.setSize(cw, ch, false);
+      if (!hasUserInteractedRef.current && (Math.abs(cw - lastW) > 8 || Math.abs(ch - lastH) > 8)) {
+        fitCamera();
+      }
+      lastW = cw;
+      lastH = ch;
     });
     ro.observe(container);
 
@@ -216,6 +253,7 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
     return () => {
       if (refs.current.frameId) cancelAnimationFrame(refs.current.frameId);
       ro.disconnect();
+      controls.removeEventListener('start', onControlsStart);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerup', onUp);
@@ -333,13 +371,14 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
     if (lastReactionKeyRef.current !== reactionKey || lastResetSignalRef.current !== resetSignal) {
       lastReactionKeyRef.current = reactionKey;
       lastResetSignalRef.current = resetSignal;
+      hasUserInteractedRef.current = false;
       fitCamera();
     }
   }, [frame, resolvedTheme, reactionKey, resetSignal, fitCamera]);
 
   if (webglError) {
     return (
-      <div className="stage-canvas-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div className="stage-canvas-mount" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <svg viewBox="-6 -4 12 8" style={{ width: '100%', height: '100%' }}>
           {frame.bonds.map((b) => {
             const a = frame.atoms.find((x) => x.id === b.fromAtomId);
@@ -375,7 +414,7 @@ export const Reaction3DCanvas: React.FC<Reaction3DCanvasProps> = ({
   }
 
   return (
-    <div ref={mountRef} className="stage-canvas-wrap">
+    <div ref={mountRef} className="stage-canvas-mount">
       {showLabels && (
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
           {labels.map((lbl) => (
