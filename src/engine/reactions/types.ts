@@ -114,6 +114,7 @@ export interface ReactionNetworkEdge {
   targetFormula: string;
   reagentLabel: string;
   conditionLabel: string;
+  condition: Partial<ReactionCondition>;
   reaction: ReactionResult;
 }
 

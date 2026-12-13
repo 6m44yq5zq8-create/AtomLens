@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AtomLens — 算法驱动高中化学 3D 微观结构与仿真实验室</title>
+    <title>AtomLens</title>
     <link
       rel="icon"
       type="image/svg+xml"
@@ -11,8 +11,23 @@
     />
     <meta
       name="description"
-      content="基于分子图引擎、VSEPR 力导向 3D 坐标求解、规则反应推演与高斯-若尔当矩阵配平的高中全覆盖交互式计算化学仿真平台。"
+      content="高中化学三维分子结构、成断键动画、反应推演配平与虚拟实验工作台"
     />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('atomlens.theme') || 'system';
+          var dark =
+            pref === 'dark' ||
+            (pref === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = dark ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.style.colorScheme = theme;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

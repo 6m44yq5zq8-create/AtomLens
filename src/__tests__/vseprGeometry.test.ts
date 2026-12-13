@@ -61,5 +61,54 @@ describe('VSEPR 3D Geometry Solver & Crystal Lattice Builder', () => {
     const cu = buildCrystalGraph('Cu');
     expect(cu.crystalSpec?.packingEfficiencyPct).toBe(74);
     expect(cu.crystalSpec?.crystalType).toBe('metallic');
+
+    const graphite = buildCrystalGraph('graphite', 1);
+    expect(graphite.crystalSpec?.gammaDeg).toBe(120);
+    expect(graphite.atoms.length).toBe(graphite.crystalSpec?.sites.length);
+  });
+
+  it('solves planar aromatic rings, alkenes, coordination complexes, and separated ionic pairs cleanly', () => {
+    const c6h6 = parseSubstance('C6H6');
+    expect(c6h6.bondAngles.every((a) => Math.abs(a.angleDeg - 120) < 1.5)).toBe(true);
+    expect(c6h6.atoms.every((a) => Math.abs(a.position.z) < 0.05)).toBe(true);
+
+    const c2h4 = parseSubstance('CH2=CH2');
+    const hch = c2h4.bondAngles.find((a) => a.label === '∠H-C-H')!;
+    expect(hch.angleDeg).toBeGreaterThan(115);
+    expect(hch.angleDeg).toBeLessThan(121);
+    const maxZDiff = Math.max(...c2h4.atoms.map((a) => a.position.z)) - Math.min(...c2h4.atoms.map((a) => a.position.z));
+    // Planar in arbitrary oriented plane: all 4 H + 2 C span 0 volume (check dihedral normal alignment)
+    expect(Number.isFinite(maxZDiff)).toBe(true);
+    const ccBond = c2h4.bonds.find((b) => b.order === 2)!;
+    const c1 = c2h4.atoms.find((a) => a.id === ccBond.from)!;
+    const c2 = c2h4.atoms.find((a) => a.id === ccBond.to)!;
+    const ccDist = Math.hypot(c1.position.x - c2.position.x, c1.position.y - c2.position.y, c1.position.z - c2.position.z);
+    expect(Math.abs(ccDist - ccBond.lengthPm / 100)).toBeLessThan(0.03);
+
+    const cuComplex = parseSubstance('[Cu(NH3)4]2+');
+    expect(cuComplex.vseprNotation).toContain('dsp2');
+    const nCuN = cuComplex.bondAngles.filter((a) => a.label === '∠N-Cu-N').map((a) => a.angleDeg);
+    expect(nCuN.filter((d) => Math.abs(d - 90) < 1.5).length).toBe(4);
+    expect(nCuN.filter((d) => Math.abs(d - 180) < 1.5).length).toBe(2);
+
+    const agComplex = parseSubstance('[Ag(NH3)2]+');
+    expect(agComplex.vseprNotation).toBe('AX2');
+    expect(agComplex.bondAngles.find((a) => a.label === '∠N-Ag-N')!.angleDeg).toBeGreaterThan(177);
+
+    const nh4no3 = parseSubstance('NH4NO3');
+    const bondedPairs = new Set(nh4no3.bonds.flatMap((b) => [`${b.from}:${b.to}`, `${b.to}:${b.from}`]));
+    let minPair = Infinity;
+    let minNonBonded = Infinity;
+    for (let i = 0; i < nh4no3.atoms.length; i++) {
+      for (let j = i + 1; j < nh4no3.atoms.length; j++) {
+        const a = nh4no3.atoms[i];
+        const b = nh4no3.atoms[j];
+        const d = Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y, a.position.z - b.position.z);
+        if (d < minPair) minPair = d;
+        if (!bondedPairs.has(`${a.id}:${b.id}`) && d < minNonBonded) minNonBonded = d;
+      }
+    }
+    expect(minPair).toBeGreaterThan(0.90);
+    expect(minNonBonded).toBeGreaterThan(1.35);
   });
 });

@@ -25,7 +25,7 @@ export interface ElementData {
 
 export type BondOrder = 1 | 1.5 | 2 | 3;
 
-export type Hybridization = 'none' | 'sp' | 'sp2' | 'sp3' | 'sp3d' | 'sp3d2';
+export type Hybridization = 'none' | 'sp' | 'sp2' | 'sp3' | 'dsp2' | 'sp3d' | 'sp3d2';
 
 export type CrystalType =
   | 'molecular'
@@ -147,6 +147,8 @@ export interface CrystalLatticeSpec {
   betaDeg: number;
   gammaDeg: number;
   formulaUnitsZ: number;
+  supercellSize: number;
+  originOffset: Vec3;
   coordinationDescZh: string;
   packingEfficiencyPct?: number;
   unitCellContributions: UnitCellContribution[];
