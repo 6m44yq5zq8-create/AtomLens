@@ -184,6 +184,7 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
 
   const lastGraphIdRef = useRef<string>('');
   const lastResetSignalRef = useRef<number>(resetSignal);
+  const hasUserInteractedRef = useRef<boolean>(false);
 
   const sceneDataRef = useRef<{
     renderer?: THREE.WebGLRenderer;
@@ -204,13 +205,19 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
     const sphere = new THREE.Sphere();
     box.getCenter(center);
     box.getBoundingSphere(sphere);
-    const radius = Math.max(1.2, sphere.radius);
+    const radius = Math.max(1.1, sphere.radius);
     const fovV = (camera.fov * Math.PI) / 180;
-    const fovH = 2 * Math.atan(Math.tan(fovV / 2) * Math.max(0.6, camera.aspect));
+    const fovH = 2 * Math.atan(Math.tan(fovV / 2) * Math.max(0.5, camera.aspect));
     const minHalfFov = Math.min(fovV, fovH) / 2;
-    const dist = (radius / Math.sin(minHalfFov)) * 1.18;
+    const dist = (radius / Math.sin(minHalfFov)) * 1.35;
 
-    camera.position.set(center.x + dist * 0.12, center.y + dist * 0.28, center.z + dist * 0.96);
+    camera.near = Math.max(0.05, dist * 0.005);
+    camera.far = Math.max(180, dist * 10);
+    camera.updateProjectionMatrix();
+    controls.minDistance = Math.max(1.2, Math.min(2.2, radius * 0.75));
+    controls.maxDistance = Math.max(45, dist * 4);
+
+    camera.position.set(center.x + dist * 0.12, center.y + dist * 0.24, center.z + dist * 0.96);
     controls.target.copy(center);
     controls.update();
   }, []);
@@ -228,24 +235,35 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
       return;
     }
 
-    const width = Math.max(260, container.clientWidth);
-    const height = Math.max(240, container.clientHeight);
+    const rect = container.getBoundingClientRect();
+    const width = Math.max(
+      1,
+      Math.round(rect.width || container.clientWidth || container.parentElement?.clientWidth || 640)
+    );
+    const height = Math.max(
+      1,
+      Math.round(rect.height || container.clientHeight || container.parentElement?.clientHeight || 480)
+    );
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
     renderer.domElement.style.cursor = 'grab';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.05, 180);
     camera.position.set(0, 1.4, 7.2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 2.0;
-    controls.maxDistance = 32;
+    controls.screenSpacePanning = true;
+    controls.minDistance = 1.2;
+    controls.maxDistance = 45;
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.2);
     scene.add(hemi);
@@ -267,14 +285,19 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
     let isPointerDown = false;
 
     const hitTest = (e: PointerEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      const elRect = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
+        ((e.clientX - elRect.left) / Math.max(1, elRect.width)) * 2 - 1,
+        -((e.clientY - elRect.top) / Math.max(1, elRect.height)) * 2 + 1
       );
       raycaster.setFromCamera(ndc, camera);
       return raycaster.intersectObjects(molGroup.children, true);
     };
+
+    const onControlsStart = () => {
+      hasUserInteractedRef.current = true;
+    };
+    controls.addEventListener('start', onControlsStart);
 
     const onPointerDown = (e: PointerEvent) => {
       isPointerDown = true;
@@ -311,6 +334,7 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
     };
 
     const onDoubleClick = () => {
+      hasUserInteractedRef.current = false;
       fitCamera();
     };
 
@@ -319,14 +343,24 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
+    let lastW = width;
+    let lastH = height;
     const ro = new ResizeObserver((entries) => {
       const ent = entries[0];
       if (!ent) return;
-      const w = Math.max(120, ent.contentRect.width);
-      const h = Math.max(120, ent.contentRect.height);
+      const w = Math.round(ent.contentRect.width);
+      const h = Math.round(ent.contentRect.height);
+      if (w < 2 || h < 2) return;
+      if (Math.abs(w - lastW) <= 1 && Math.abs(h - lastH) <= 1) return;
+
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
+      if (!hasUserInteractedRef.current && (Math.abs(w - lastW) > 8 || Math.abs(h - lastH) > 8)) {
+        fitCamera();
+      }
+      lastW = w;
+      lastH = h;
     });
     ro.observe(container);
 
@@ -378,6 +412,7 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
     return () => {
       if (sceneDataRef.current.frameId) cancelAnimationFrame(sceneDataRef.current.frameId);
       ro.disconnect();
+      controls.removeEventListener('start', onControlsStart);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -568,6 +603,7 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
     if (lastGraphIdRef.current !== graph.id || lastResetSignalRef.current !== resetSignal) {
       lastGraphIdRef.current = graph.id;
       lastResetSignalRef.current = resetSignal;
+      hasUserInteractedRef.current = false;
       fitCamera();
     }
   }, [graph, resolvedTheme, resetSignal, selectedAtomId, selectedBondId, showOrbitals, showDipole, showUnitCell, fitCamera]);
@@ -588,8 +624,8 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
 
   if (webglError) {
     return (
-      <div className="stage-canvas-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <svg viewBox={fallbackBox} style={{ width: '100%', height: '100%', maxHeight: 520 }}>
+      <div className="stage-canvas-mount" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <svg viewBox={fallbackBox} style={{ width: '100%', height: '100%' }}>
           {graph.bonds.map((b) => {
             const a = graph.atoms.find((x) => x.id === b.from);
             const c = graph.atoms.find((x) => x.id === b.to);
@@ -628,7 +664,7 @@ export const Molecule3DCanvas: React.FC<Molecule3DCanvasProps> = ({
   }
 
   return (
-    <div ref={mountRef} className="stage-canvas-wrap">
+    <div ref={mountRef} className="stage-canvas-mount">
       {showLabels && (
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
           {labels.map((lbl) => (
