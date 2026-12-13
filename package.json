@@ -1,7 +1,7 @@
 {
   "name": "atomlens",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Algorithmic 3D molecular geometry, bond kinetics, reaction deduction, and virtual chemistry lab for Chinese high school chemistry",
   "scripts": {
