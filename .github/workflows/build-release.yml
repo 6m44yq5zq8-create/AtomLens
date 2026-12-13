@@ -1,0 +1,127 @@
+name: Build & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：填写如 v1.0.1 以发布三平台 GitHub Release（留空仅构建安装包）'
+        required: false
+        default: ''
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Typecheck & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build renderer bundle
+        run: npm run build
+
+  build:
+    name: Package (${{ matrix.platform }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            dist_script: dist:win
+            artifact_name: AtomLens-windows
+            upload_path: release/*.exe
+          - platform: macos
+            os: macos-latest
+            dist_script: dist:mac
+            artifact_name: AtomLens-macos
+            upload_path: |
+              release/*.dmg
+              release/*.zip
+          - platform: linux
+            os: ubuntu-latest
+            dist_script: dist:linux
+            artifact_name: AtomLens-linux
+            upload_path: |
+              release/*.AppImage
+              release/*.deb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync version for Release tag
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        shell: bash
+        run: |
+          RAW_TAG="${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}"
+          CLEAN_VER="${RAW_TAG#v}"
+          npm version "$CLEAN_VER" --no-git-tag-version --allow-same-version
+
+      - name: Build desktop package
+        run: npm run ${{ matrix.dist_script }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.upload_path }}
+          if-no-files-found: error
+
+  release:
+    name: Publish 3-Platform Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: AtomLens-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh dist-release
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          name: AtomLens ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist-release/*.exe
+            dist-release/*.dmg
+            dist-release/*.zip
+            dist-release/*.AppImage
+            dist-release/*.deb
