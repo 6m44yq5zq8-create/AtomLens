@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Atom, GitBranch, FlaskConical, PlayCircle, Search, Sun, Monitor, Moon, PanelRight, X } from 'lucide-react';
+import { Atom, GitBranch, FlaskConical, PlayCircle, Search, Sun, Monitor, Moon, PanelRight, Download, X } from 'lucide-react';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { SegmentedControl, type SegmentedOption } from '../ui/SegmentedControl';
 import { useAppContext, type ThemePreference, type WorkspaceTab } from '../../context/AppContext';
@@ -26,6 +26,9 @@ export const TopNavBar: React.FC = () => {
     inspectorOpen,
     toggleInspector,
     selectSubstance,
+    appVersion,
+    updateResult,
+    setUpdateModalOpen,
   } = useAppContext();
   const [query, setQuery] = useState('');
 
@@ -96,6 +99,18 @@ export const TopNavBar: React.FC = () => {
             className="segmented-control--compact"
           />
         </div>
+
+        <button
+          type="button"
+          className="glass-btn"
+          style={{ position: 'relative', padding: '5px 8px' }}
+          onClick={() => setUpdateModalOpen(true)}
+          title={`检查更新 (v${appVersion})`}
+          aria-label="检查更新"
+        >
+          <Download size={14} />
+          {updateResult?.hasUpdate && <span className="top-nav__dot" aria-hidden="true" />}
+        </button>
 
         <button
           type="button"
